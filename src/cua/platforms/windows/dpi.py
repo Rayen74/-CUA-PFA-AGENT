@@ -34,33 +34,32 @@ def ensure_windows_dpi_awareness() -> None:
         shcore = windll.shcore
         shcore.SetProcessDpiAwareness.restype = ctypes.c_long
         hr = shcore.SetProcessDpiAwareness(_PROCESS_PER_MONITOR_DPI_AWARE)
-        if hr == 0:
-            _DPI_INITIALIZED = True
-            return
-        if hr == _E_ACCESSDENIED:
-            current_awareness = ctypes.c_int(0)
-            shcore.GetProcessDpiAwareness.restype = ctypes.c_long
-            get_hr = shcore.GetProcessDpiAwareness(0, ctypes.byref(current_awareness))
-            if get_hr == 0 and current_awareness.value >= 1:
-                _DPI_INITIALIZED = True
-                return
-            raise DesktopAdapterError(
-                f"DPI awareness already set (E_ACCESSDENIED) but active mode is "
-                f"{current_awareness.value} (get_hr={get_hr})."
-            )
-    except AttributeError:
-        pass
+    except AttributeError as exc:
+        raise DesktopAdapterError(
+            "Per-Monitor DPI awareness API (shcore.SetProcessDpiAwareness) is unavailable."
+        ) from exc
     except OSError as exc:
         raise DesktopAdapterError(f"Failed to call SetProcessDpiAwareness: {exc}") from exc
 
-    try:
-        user32 = windll.user32
-        if user32.SetProcessDPIAware():
+    if hr == 0:
+        _DPI_INITIALIZED = True
+        return
+
+    if hr == _E_ACCESSDENIED:
+        current_awareness = ctypes.c_int(0)
+        shcore.GetProcessDpiAwareness.restype = ctypes.c_long
+        get_hr = shcore.GetProcessDpiAwareness(0, ctypes.byref(current_awareness))
+        if get_hr == 0 and current_awareness.value == _PROCESS_PER_MONITOR_DPI_AWARE:
             _DPI_INITIALIZED = True
             return
-        raise DesktopAdapterError("SetProcessDPIAware returned 0 (failed).")
-    except AttributeError as exc:
-        raise DesktopAdapterError("Windows DPI awareness APIs are unavailable.") from exc
+        raise DesktopAdapterError(
+            f"Per-Monitor DPI awareness required (mode 2), but active mode is "
+            f"{current_awareness.value} (get_hr={get_hr})."
+        )
+
+    raise DesktopAdapterError(
+        f"SetProcessDpiAwareness(2) failed with HRESULT {hr}."
+    )
 
 
 ensure_windows_dpi_awareness()

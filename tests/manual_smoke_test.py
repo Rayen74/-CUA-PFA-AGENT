@@ -11,6 +11,7 @@ Run on Windows at 100%, 125%, and 150% display scaling to confirm alignment.
 
 from __future__ import annotations
 
+import ctypes
 import time
 
 import cua.platforms.windows.dpi  # noqa: F401  # isort: skip - must precede pyautogui
@@ -22,6 +23,10 @@ from cua.platforms.windows.adapter import WindowsDesktopAdapter
 
 def main() -> None:
     """Run manual desktop checks for WindowsDesktopAdapter."""
+    dpi_mode = ctypes.c_int(0)
+    ctypes.windll.shcore.GetProcessDpiAwareness(0, ctypes.byref(dpi_mode))
+    print(f"[OK] Active DPI mode: {dpi_mode.value} (2 = Per-Monitor DPI Aware)")
+
     adapter = WindowsDesktopAdapter()
 
     # 1. Screen size & MSS/PyAutoGUI alignment

@@ -69,9 +69,20 @@ class TestDesktopAdapterInterface:
 
 
 class TestWindowsDPIAwareness:
-    """Verify DPI awareness initialization and error handling."""
+    """Verify Per-Monitor DPI awareness initialization and error handling."""
 
-    def test_dpi_already_configured_verifies_active_mode(
+    def test_dpi_success_s_ok(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(win_dpi, "_DPI_INITIALIZED", False)
+        fake_shcore = MagicMock()
+        fake_shcore.SetProcessDpiAwareness.return_value = 0
+        fake_windll = SimpleNamespace(shcore=fake_shcore)
+        monkeypatch.setattr(win_dpi.ctypes, "windll", fake_windll, raising=False)
+
+        win_dpi.ensure_windows_dpi_awareness()
+        assert win_dpi._DPI_INITIALIZED is True
+        fake_shcore.SetProcessDpiAwareness.assert_called_once_with(2)
+
+    def test_dpi_already_configured_per_monitor_succeeds(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(win_dpi, "_DPI_INITIALIZED", False)
@@ -83,43 +94,50 @@ class TestWindowsDPIAwareness:
             return 0
 
         fake_shcore.GetProcessDpiAwareness.side_effect = fake_get_awareness
-        fake_windll = SimpleNamespace(shcore=fake_shcore, user32=MagicMock())
+        fake_windll = SimpleNamespace(shcore=fake_shcore)
         monkeypatch.setattr(win_dpi.ctypes, "windll", fake_windll, raising=False)
 
         win_dpi.ensure_windows_dpi_awareness()
         assert win_dpi._DPI_INITIALIZED is True
         fake_shcore.GetProcessDpiAwareness.assert_called_once()
 
-    def test_dpi_e_accessdenied_with_unaware_mode_raises(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("active_mode", [0, 1])
+    def test_dpi_e_accessdenied_with_non_per_monitor_mode_raises(
+        self, monkeypatch: pytest.MonkeyPatch, active_mode: int
     ) -> None:
         monkeypatch.setattr(win_dpi, "_DPI_INITIALIZED", False)
         fake_shcore = MagicMock()
         fake_shcore.SetProcessDpiAwareness.return_value = win_dpi._E_ACCESSDENIED
 
         def fake_get_awareness(_proc: int, out_ptr: object) -> int:
-            out_ptr._obj.value = 0  # type: ignore[attr-defined]
+            out_ptr._obj.value = active_mode  # type: ignore[attr-defined]
             return 0
 
         fake_shcore.GetProcessDpiAwareness.side_effect = fake_get_awareness
-        fake_windll = SimpleNamespace(shcore=fake_shcore, user32=MagicMock())
+        fake_windll = SimpleNamespace(shcore=fake_shcore)
         monkeypatch.setattr(win_dpi.ctypes, "windll", fake_windll, raising=False)
 
-        with pytest.raises(DesktopAdapterError, match="active mode is 0"):
+        with pytest.raises(DesktopAdapterError, match=f"active mode is {active_mode}"):
             win_dpi.ensure_windows_dpi_awareness()
 
-    def test_dpi_fallback_to_user32_and_raises_on_failure(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_dpi_api_unavailable_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(win_dpi, "_DPI_INITIALIZED", False)
         fake_shcore = MagicMock()
         fake_shcore.SetProcessDpiAwareness.side_effect = AttributeError("no shcore")
-        fake_user32 = MagicMock()
-        fake_user32.SetProcessDPIAware.return_value = 0
-        fake_windll = SimpleNamespace(shcore=fake_shcore, user32=fake_user32)
+        fake_windll = SimpleNamespace(shcore=fake_shcore)
         monkeypatch.setattr(win_dpi.ctypes, "windll", fake_windll, raising=False)
 
-        with pytest.raises(DesktopAdapterError, match="SetProcessDPIAware returned 0"):
+        with pytest.raises(DesktopAdapterError, match="unavailable"):
+            win_dpi.ensure_windows_dpi_awareness()
+
+    def test_dpi_init_failure_hresult_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(win_dpi, "_DPI_INITIALIZED", False)
+        fake_shcore = MagicMock()
+        fake_shcore.SetProcessDpiAwareness.return_value = -2147024809  # E_INVALIDARG
+        fake_windll = SimpleNamespace(shcore=fake_shcore)
+        monkeypatch.setattr(win_dpi.ctypes, "windll", fake_windll, raising=False)
+
+        with pytest.raises(DesktopAdapterError, match="failed with HRESULT"):
             win_dpi.ensure_windows_dpi_awareness()
 
 
