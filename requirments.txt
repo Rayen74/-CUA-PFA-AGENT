@@ -1,0 +1,21 @@
+# Computer-Use Agent - runtime dependencies
+# Recommended Python: 3.11 or 3.12
+
+# Cross-platform screen capture and image handling
+mss>=10.0,<11.0
+Pillow>=11.0,<14.0
+
+# Cross-platform mouse and keyboard interaction
+# OS-specific permissions and system packages may still be required.
+PyAutoGUI>=0.9.54,<1.0
+
+# Direct HTTP communication with OpenRouter (no OpenAI SDK required)
+httpx>=0.27,<1.0
+
+# Configuration, structured action schemas and validation
+pydantic>=2.7,<3.0
+python-dotenv>=1.0,<2.0
+PyYAML>=6.0,<7.0
+
+# Retry handling for transient network/provider errors
+tenacity>=9.0,<10.0
