@@ -92,6 +92,36 @@ class DesktopAdapter(ABC):
         """
 
     @abstractmethod
+    def right_click(self, x: int, y: int) -> None:
+        """Perform a right mouse click at the given screen coordinates.
+
+        Args:
+            x: Horizontal pixel coordinate (0 <= x < screen width).
+            y: Vertical pixel coordinate (0 <= y < screen height).
+
+        Raises:
+            ValueError: If coordinates are outside the valid screen bounds.
+            EmergencyStopError: If the emergency fail-safe is triggered.
+            DesktopAdapterError: If the right-click operation fails.
+        """
+
+    @abstractmethod
+    def drag_and_drop(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        """Drag with the left mouse button from ``(x1, y1)`` to ``(x2, y2)``.
+
+        Args:
+            x1: Starting horizontal pixel coordinate.
+            y1: Starting vertical pixel coordinate.
+            x2: Target horizontal pixel coordinate.
+            y2: Target vertical pixel coordinate.
+
+        Raises:
+            ValueError: If any coordinates are outside the valid screen bounds.
+            EmergencyStopError: If the emergency fail-safe is triggered.
+            DesktopAdapterError: If the drag-and-drop operation fails.
+        """
+
+    @abstractmethod
     def move_mouse(self, x: int, y: int) -> None:
         """Move the mouse cursor to the given screen coordinates.
 

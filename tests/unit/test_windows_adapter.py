@@ -216,6 +216,76 @@ class TestWindowsDesktopAdapterMouse:
         adapter.move_mouse(500, 600)
         mock_move.assert_called_once_with(x=500, y=600)
 
+    @patch("cua.platforms.windows.adapter.pyautogui.rightClick")
+    @patch("cua.platforms.windows.adapter.mss.mss")
+    def test_right_click_valid_coordinates(
+        self, mock_mss: MagicMock, mock_right_click: MagicMock
+    ) -> None:
+        mock_mss.return_value = _make_fake_mss(1920, 1080)
+        adapter = WindowsDesktopAdapter()
+        adapter.right_click(250, 350)
+        mock_right_click.assert_called_once_with(x=250, y=350)
+
+    @patch("cua.platforms.windows.adapter.pyautogui.mouseUp")
+    @patch("cua.platforms.windows.adapter.pyautogui.mouseDown")
+    @patch("cua.platforms.windows.adapter.pyautogui.moveTo")
+    @patch("cua.platforms.windows.adapter.mss.mss")
+    def test_drag_and_drop_valid_coordinates(
+        self,
+        mock_mss: MagicMock,
+        mock_move: MagicMock,
+        mock_down: MagicMock,
+        mock_up: MagicMock,
+    ) -> None:
+        mock_mss.return_value = _make_fake_mss(1920, 1080)
+        adapter = WindowsDesktopAdapter()
+        adapter.drag_and_drop(100, 200, 400, 500)
+        assert mock_move.call_args_list[0].kwargs == {"x": 100, "y": 200}
+        mock_down.assert_called_once_with(x=100, y=200, button="left")
+        assert mock_move.call_args_list[1].kwargs == {"x": 400, "y": 500}
+        mock_up.assert_called_once_with(button="left")
+
+    @patch("cua.platforms.windows.adapter.pyautogui.mouseDown")
+    @patch("cua.platforms.windows.adapter.mss.mss")
+    def test_drag_and_drop_invalid_coordinates_raises_before_acting(
+        self, mock_mss: MagicMock, mock_down: MagicMock
+    ) -> None:
+        mock_mss.return_value = _make_fake_mss(1920, 1080)
+        adapter = WindowsDesktopAdapter()
+        with pytest.raises(ValueError):
+            adapter.drag_and_drop(100, 200, 0, 0)
+        mock_down.assert_not_called()
+
+    @patch("cua.platforms.windows.adapter.pyautogui.mouseUp")
+    @patch("cua.platforms.windows.adapter.pyautogui.mouseDown")
+    @patch(
+        "cua.platforms.windows.adapter.pyautogui.moveTo",
+        side_effect=[None, pyautogui.FailSafeException("corner")],
+    )
+    @patch("cua.platforms.windows.adapter.mss.mss")
+    def test_drag_and_drop_releases_button_on_emergency_stop(
+        self,
+        mock_mss: MagicMock,
+        _mock_move: MagicMock,
+        _mock_down: MagicMock,
+        mock_up: MagicMock,
+    ) -> None:
+        mock_mss.return_value = _make_fake_mss(1920, 1080)
+        adapter = WindowsDesktopAdapter()
+        with pytest.raises(EmergencyStopError):
+            adapter.drag_and_drop(100, 200, 400, 500)
+        mock_up.assert_called_once_with(button="left")
+
+    @patch(
+        "cua.platforms.windows.adapter.pyautogui.rightClick",
+        side_effect=pyautogui.FailSafeException("corner"),
+    )
+    @patch("cua.platforms.windows.adapter.mss.mss")
+    def test_right_click_failsafe(self, mock_mss: MagicMock, _mock: MagicMock) -> None:
+        mock_mss.return_value = _make_fake_mss(1920, 1080)
+        with pytest.raises(EmergencyStopError):
+            WindowsDesktopAdapter().right_click(100, 200)
+
     @pytest.mark.parametrize(
         "x,y",
         [

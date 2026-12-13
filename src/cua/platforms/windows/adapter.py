@@ -21,6 +21,7 @@ Windows-specific limitations:
 from __future__ import annotations
 
 import ctypes
+from contextlib import suppress
 from ctypes import wintypes
 
 import cua.platforms.windows.dpi  # noqa: F401  # isort: skip - must precede mss and pyautogui
@@ -212,6 +213,39 @@ class WindowsDesktopAdapter(DesktopAdapter):
             raise EmergencyStopError("Emergency fail-safe triggered during double_click.") from exc
         except Exception as exc:
             raise DesktopAdapterError(f"Double-click at ({x}, {y}) failed: {exc}") from exc
+
+    def right_click(self, x: int, y: int) -> None:
+        """Perform a right mouse click at ``(x, y)``."""
+        self._validate_coordinates(x, y)
+        try:
+            pyautogui.rightClick(x=x, y=y)
+        except pyautogui.FailSafeException as exc:
+            raise EmergencyStopError("Emergency fail-safe triggered during right_click.") from exc
+        except Exception as exc:
+            raise DesktopAdapterError(f"Right-click at ({x}, {y}) failed: {exc}") from exc
+
+    def drag_and_drop(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        """Drag with the left mouse button from ``(x1, y1)`` to ``(x2, y2)``."""
+        self._validate_coordinates(x1, y1)
+        self._validate_coordinates(x2, y2)
+        mouse_down = False
+        try:
+            pyautogui.moveTo(x=x1, y=y1)
+            pyautogui.mouseDown(x=x1, y=y1, button="left")
+            mouse_down = True
+            pyautogui.moveTo(x=x2, y=y2)
+        except pyautogui.FailSafeException as exc:
+            raise EmergencyStopError(
+                "Emergency fail-safe triggered during drag_and_drop."
+            ) from exc
+        except Exception as exc:
+            raise DesktopAdapterError(
+                f"Drag and drop from ({x1}, {y1}) to ({x2}, {y2}) failed: {exc}"
+            ) from exc
+        finally:
+            if mouse_down:
+                with suppress(pyautogui.FailSafeException):
+                    pyautogui.mouseUp(button="left")
 
     def move_mouse(self, x: int, y: int) -> None:
         """Move the mouse cursor to ``(x, y)``."""
