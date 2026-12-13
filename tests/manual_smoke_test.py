@@ -25,7 +25,10 @@ def main() -> None:
     """Run manual desktop checks for WindowsDesktopAdapter."""
     dpi_mode = ctypes.c_int(0)
     ctypes.windll.shcore.GetProcessDpiAwareness(0, ctypes.byref(dpi_mode))
+    system_dpi = ctypes.windll.user32.GetDpiForSystem()
+    scale_pct = round(system_dpi * 100 / 96)
     print(f"[OK] Active DPI mode: {dpi_mode.value} (2 = Per-Monitor DPI Aware)")
+    print(f"[OK] Current Windows DPI: {system_dpi} ({scale_pct}% scaling)")
 
     adapter = WindowsDesktopAdapter()
 
