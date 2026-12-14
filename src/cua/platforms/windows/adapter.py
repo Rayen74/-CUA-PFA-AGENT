@@ -21,7 +21,6 @@ Windows-specific limitations:
 from __future__ import annotations
 
 import ctypes
-from contextlib import suppress
 from ctypes import wintypes
 
 import cua.platforms.windows.dpi  # noqa: F401  # isort: skip - must precede mss and pyautogui
@@ -233,7 +232,7 @@ class WindowsDesktopAdapter(DesktopAdapter):
             pyautogui.moveTo(x=x1, y=y1)
             pyautogui.mouseDown(x=x1, y=y1, button="left")
             mouse_down = True
-            pyautogui.moveTo(x=x2, y=y2)
+            pyautogui.moveTo(x=x2, y=y2, duration=0.5)
         except pyautogui.FailSafeException as exc:
             raise EmergencyStopError(
                 "Emergency fail-safe triggered during drag_and_drop."
@@ -244,8 +243,12 @@ class WindowsDesktopAdapter(DesktopAdapter):
             ) from exc
         finally:
             if mouse_down:
-                with suppress(pyautogui.FailSafeException):
+                prev_failsafe = pyautogui.FAILSAFE
+                pyautogui.FAILSAFE = False
+                try:
                     pyautogui.mouseUp(button="left")
+                finally:
+                    pyautogui.FAILSAFE = prev_failsafe
 
     def move_mouse(self, x: int, y: int) -> None:
         """Move the mouse cursor to ``(x, y)``."""
