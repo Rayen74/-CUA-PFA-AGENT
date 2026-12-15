@@ -42,6 +42,7 @@ class Observation:
 
     screenshot: Image.Image
     step_index: int
+    change_ratio: float | None = None
 
 
 class Planner(Protocol):

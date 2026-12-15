@@ -270,3 +270,34 @@ def test_emergency_stop_propagates_out_of_run() -> None:
     )
     with pytest.raises(EmergencyStopError, match="corner"):
         orch.run("task")
+
+
+def test_change_ratio_computed_once_per_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    import cua.orchestrator as orch_mod
+    import cua.verification.screen_diff as diff_mod
+
+    call_count = 0
+    real_change_ratio = diff_mod.change_ratio
+
+    def counting_change_ratio(before: Image.Image, after: Image.Image) -> float:
+        nonlocal call_count
+        call_count += 1
+        return real_change_ratio(before, after)
+
+    monkeypatch.setattr(orch_mod, "change_ratio", counting_change_ratio)
+    monkeypatch.setattr(diff_mod, "change_ratio", counting_change_ratio)
+
+    adapter = FakeAdapter(
+        [_img((0, 0, 0)), _img((10, 10, 10)), _img((10, 10, 10)), _img((20, 20, 20))]
+    )
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1", "s2"]),
+        ScriptedActor({"s1": [ClickAction(x=10, y=10)], "s2": [ClickAction(x=20, y=20)]}),
+        ScreenDiffEvaluator(),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FINISHED
+    assert report.total_steps == 2
+    assert call_count == 2

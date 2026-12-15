@@ -131,11 +131,15 @@ class Orchestrator:
                 # 3. SETTLE & CAPTURE AFTER
                 self._sleep(self._limits.settle_delay)
                 after_img = self._adapter.capture_screen()
-                after_obs = Observation(screenshot=after_img, step_index=total_steps)
+                ratio = change_ratio(before_img, after_img)
+                after_obs = Observation(
+                    screenshot=after_img,
+                    step_index=total_steps,
+                    change_ratio=ratio,
+                )
 
                 # 4. EVALUATING
                 evaluation = self._evaluator.evaluate(subtask, before_obs, after_obs, results)
-                ratio = change_ratio(before_img, after_img)
                 steps.append(
                     StepRecord(
                         subtask=subtask,

@@ -23,6 +23,13 @@ def test_different_images_return_nonzero_ratio_and_true() -> None:
     assert screen_changed(img1, img2, threshold=0.001) is True
 
 
+def test_completely_different_images_return_one() -> None:
+    img1 = Image.new("RGB", (10, 10), color=(0, 0, 0))
+    img2 = Image.new("RGB", (10, 10), color=(255, 255, 255))
+    assert change_ratio(img1, img2) == 1.0
+    assert screen_changed(img1, img2) is True
+
+
 def test_different_sizes_return_one() -> None:
     img1 = Image.new("RGB", (10, 10), color=(0, 0, 0))
     img2 = Image.new("RGB", (20, 10), color=(0, 0, 0))

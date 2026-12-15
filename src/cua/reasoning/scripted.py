@@ -5,7 +5,7 @@ from __future__ import annotations
 from cua.core.action_schema import Action
 from cua.core.loop_types import Evaluation, Observation, Verdict
 from cua.execution.executor import ActionResult
-from cua.verification.screen_diff import screen_changed
+from cua.verification.screen_diff import change_ratio
 
 
 class ScriptedPlanner:
@@ -59,7 +59,12 @@ class ScreenDiffEvaluator:
                     advice=result.error or "L'action a échoué.",
                 )
 
-        if not screen_changed(before.screenshot, after.screenshot, threshold=self._threshold):
+        ratio = (
+            after.change_ratio
+            if after.change_ratio is not None
+            else change_ratio(before.screenshot, after.screenshot)
+        )
+        if ratio <= self._threshold:
             return Evaluation(
                 verdict=Verdict.RETRY,
                 advice="L'écran n'a pas changé après l'action.",

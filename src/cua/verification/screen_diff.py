@@ -21,8 +21,9 @@ def change_ratio(before: Image.Image, after: Image.Image) -> float:
     before_rgb = before if before.mode == "RGB" else before.convert("RGB")
     after_rgb = after if after.mode == "RGB" else after.convert("RGB")
 
-    diff = ImageChops.difference(before_rgb, after_rgb)
-    changed_pixels = sum(1 for val in diff.convert("L").get_flattened_data() if val)
+    diff = ImageChops.difference(before_rgb, after_rgb).convert("L")
+    unchanged_pixels = diff.histogram()[0]
+    changed_pixels = total_pixels - unchanged_pixels
     return changed_pixels / total_pixels
 
 
