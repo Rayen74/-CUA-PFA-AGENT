@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
 from PIL import Image
 
-from cua.core.action_schema import Action, TypeTextAction
+from cua.core.action_schema import (
+    Action,
+    ClickAction,
+    DoubleClickAction,
+    DragAndDropAction,
+    HotkeyAction,
+    MoveMouseAction,
+    PressKeyAction,
+    RightClickAction,
+    ScrollAction,
+    TypeTextAction,
+)
 
 RawAction = Action | dict[str, Any]
 
@@ -67,35 +79,107 @@ class ActorContext:
     history: tuple[HistoryEntry, ...] = ()
 
 
+@dataclass(frozen=True)
+class HistoryRedactionPolicy:
+    """Explicit allowlist policy for model-facing history serialization.
+
+    Defaults are privacy-preserving: free-text fields (``subtask``,
+    ``advice``, ``error``), typed text, and key names are redacted unless
+    explicitly enabled. Generic automatic redaction cannot detect every
+    possible secret; this policy enforces structural field-level redaction.
+    """
+
+    include_subtask: bool = False
+    include_advice: bool = False
+    include_errors: bool = False
+    include_key_names: bool = False
+    include_text: bool = False
+    text_redactor: Callable[[str], str] | None = None
+
+
+def _redact_text(value: str, allowed: bool, redactor: Callable[[str], str] | None) -> str:
+    if not allowed:
+        return "[REDACTED]"
+    return redactor(value) if redactor is not None else value
+
+
+def _serialize_action_for_model(
+    action: Action,
+    policy: HistoryRedactionPolicy,
+) -> dict[str, Any]:
+    """Serialize a single ``Action`` using an explicit field allowlist."""
+    base: dict[str, Any] = {"type": action.type}
+    if isinstance(action, (ClickAction, DoubleClickAction, RightClickAction, MoveMouseAction)):
+        base["x"] = action.x
+        base["y"] = action.y
+    elif isinstance(action, DragAndDropAction):
+        base["x1"] = action.x1
+        base["y1"] = action.y1
+        base["x2"] = action.x2
+        base["y2"] = action.y2
+    elif isinstance(action, ScrollAction):
+        base["x"] = action.x
+        base["y"] = action.y
+        base["direction"] = action.direction
+        base["amount"] = action.amount
+    elif isinstance(action, TypeTextAction):
+        base["text"] = _redact_text(action.text, policy.include_text, policy.text_redactor)
+    elif isinstance(action, PressKeyAction):
+        base["key"] = _redact_text(action.key, policy.include_key_names, policy.text_redactor)
+    elif isinstance(action, HotkeyAction):
+        base["keys"] = [
+            _redact_text(k, policy.include_key_names, policy.text_redactor)
+            for k in action.keys
+        ]
+    return base
+
+
 def serialize_history_for_model(
     history: tuple[HistoryEntry, ...],
     *,
-    redact_text: bool = True,
+    policy: HistoryRedactionPolicy | None = None,
 ) -> list[dict[str, Any]]:
-    """Serialize execution history for future model providers with optional redaction.
+    """Serialize execution history for model providers using an explicit allowlist.
 
-    Does not mutate the internal ``HistoryEntry`` records. When ``redact_text``
-    is ``True``, raw ``type_text`` payloads are replaced with ``"[REDACTED]"``.
+    Does not mutate internal ``HistoryEntry``, ``Action``, or ``ActionResult``
+    objects.
     """
+    active_policy = policy if policy is not None else HistoryRedactionPolicy()
     serialized: list[dict[str, Any]] = []
     for entry in history:
-        actions_out: list[dict[str, Any]] = []
-        for action in entry.actions:
-            data = action.model_dump()
-            if redact_text and isinstance(action, TypeTextAction):
-                data["text"] = "[REDACTED]"
-            actions_out.append(data)
-
         serialized.append(
             {
                 "step_index": entry.step_index,
-                "subtask": entry.subtask,
-                "actions": actions_out,
+                "subtask": _redact_text(
+                    entry.subtask, active_policy.include_subtask, active_policy.text_redactor
+                ),
+                "actions": [
+                    _serialize_action_for_model(action, active_policy)
+                    for action in entry.actions
+                ],
                 "results": [
-                    {"success": r.success, "error": r.error} for r in entry.results
+                    {
+                        "success": r.success,
+                        "error": (
+                            None
+                            if r.error is None
+                            else _redact_text(
+                                r.error,
+                                active_policy.include_errors,
+                                active_policy.text_redactor,
+                            )
+                        ),
+                    }
+                    for r in entry.results
                 ],
                 "verdict": entry.verdict.value,
-                "advice": entry.advice,
+                "advice": (
+                    None
+                    if entry.advice is None
+                    else _redact_text(
+                        entry.advice, active_policy.include_advice, active_policy.text_redactor
+                    )
+                ),
             }
         )
     return serialized
@@ -116,8 +200,8 @@ class Actor(Protocol):
         subtask: str,
         context: ActorContext,
         advice: str | None,
-    ) -> list[Action]:
-        """Return the list of actions to execute for ``subtask``."""
+    ) -> list[RawAction]:
+        """Return raw action payloads or validated ``Action`` instances."""
 
 
 class Evaluator(Protocol):

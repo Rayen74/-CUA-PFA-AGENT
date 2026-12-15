@@ -7,9 +7,21 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
-from cua.core.action_schema import Action, parse_action
+from cua.core.action_schema import (
+    Action,
+    ClickAction,
+    DoubleClickAction,
+    DragAndDropAction,
+    HotkeyAction,
+    MoveMouseAction,
+    PressKeyAction,
+    RightClickAction,
+    ScrollAction,
+    TypeTextAction,
+    parse_action,
+)
 from cua.core.loop_types import (
     ActionResult,
     Actor,
@@ -83,12 +95,25 @@ class RunReport:
     transitions: tuple[LoopState, ...] = ()
 
 
+_CONCRETE_ACTION_TYPES = (
+    ClickAction,
+    DoubleClickAction,
+    RightClickAction,
+    MoveMouseAction,
+    DragAndDropAction,
+    TypeTextAction,
+    PressKeyAction,
+    HotkeyAction,
+    ScrollAction,
+)
+
+
 def _validate_action_item(item: object) -> Action:
-    """Validate a single raw action item (``Action`` or ``dict``)."""
+    """Validate a single raw action item (concrete ``Action`` or ``dict``)."""
     if isinstance(item, dict):
         return parse_action(item)
-    if isinstance(item, BaseModel):
-        return parse_action(item.model_dump())
+    if isinstance(item, _CONCRETE_ACTION_TYPES):
+        return item
     raise TypeError(f"Expected Action or dict, got {type(item).__name__}.")
 
 

@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from cua.core.action_schema import Action
-from cua.core.loop_types import ActionResult, ActorContext, Evaluation, Observation, Verdict
+from cua.core.loop_types import (
+    ActionResult,
+    ActorContext,
+    Evaluation,
+    Observation,
+    RawAction,
+    Verdict,
+)
 from cua.verification.screen_diff import change_ratio
 
 
@@ -30,7 +37,7 @@ class ScriptedActor:
         subtask: str,
         context: ActorContext,
         advice: str | None,
-    ) -> list[Action]:
+    ) -> list[RawAction]:
         """Return the actions for ``subtask`` and record non-None ``advice``."""
         if advice is not None:
             self.last_advice = advice

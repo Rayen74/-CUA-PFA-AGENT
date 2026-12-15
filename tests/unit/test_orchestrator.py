@@ -5,13 +5,14 @@ from __future__ import annotations
 import pytest
 from PIL import Image
 
-from cua.core.action_schema import Action, ClickAction
+from cua.core.action_schema import ClickAction
 from cua.core.loop_types import (
     ActionResult,
     ActorContext,
     Evaluation,
     HistoryEntry,
     Observation,
+    RawAction,
     Verdict,
 )
 from cua.orchestrator import Limits, LoopState, Orchestrator
@@ -129,7 +130,7 @@ def test_unchanged_screen_retries_then_succeeds_and_clears_advice() -> None:
             subtask: str,
             context: ActorContext,
             advice: str | None,
-        ) -> list[Action]:
+        ) -> list[RawAction]:
             received_advices.append((subtask, advice))
             return super().act(subtask, context, advice)
 
@@ -313,7 +314,7 @@ def test_empty_action_list_is_not_success() -> None:
     class EmptyActor:
         def act(
             self, subtask: str, context: ActorContext, advice: str | None
-        ) -> list[Action]:
+        ) -> list[RawAction]:
             return []
 
     adapter = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
@@ -353,7 +354,7 @@ def test_invalid_action_payload_executes_nothing_and_retries_to_fail(
     class MixedActor:
         def act(
             self, subtask: str, context: ActorContext, advice: str | None
-        ) -> list[Action]:
+        ) -> list[RawAction]:
             # First action is valid, second is invalid: neither must execute.
             return [ClickAction(x=10, y=10), bad_payload]  # type: ignore[list-item]
 
@@ -379,7 +380,7 @@ def test_actor_receives_execution_history_across_steps() -> None:
     class HistoryInspectingActor:
         def act(
             self, subtask: str, context: ActorContext, advice: str | None
-        ) -> list[Action]:
+        ) -> list[RawAction]:
             contexts.append(context)
             return [ClickAction(x=10, y=10)]
 
@@ -467,7 +468,7 @@ def test_replay_on_retry_false_does_not_blindly_replay() -> None:
     class AdaptiveActor:
         def act(
             self, subtask: str, context: ActorContext, advice: str | None
-        ) -> list[Action]:
+        ) -> list[RawAction]:
             nonlocal act_calls
             act_calls += 1
             if not context.history:
@@ -498,7 +499,7 @@ def test_replay_on_retry_true_replays_without_calling_actor() -> None:
     class CountingActor:
         def act(
             self, subtask: str, context: ActorContext, advice: str | None
-        ) -> list[Action]:
+        ) -> list[RawAction]:
             nonlocal act_calls
             act_calls += 1
             return [ClickAction(x=10, y=10)]
@@ -533,7 +534,7 @@ def test_non_action_objects_rejected_before_execution(bad_item: object) -> None:
     class BadObjectActor:
         def act(
             self, subtask: str, context: ActorContext, advice: str | None
-        ) -> list[Action]:
+        ) -> list[RawAction]:
             return [ClickAction(x=10, y=10), bad_item]  # type: ignore[list-item]
 
     adapter = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
@@ -569,7 +570,7 @@ def test_bounded_history_limits(limit: int, expected_lengths: list[int]) -> None
     class HistoryLengthActor:
         def act(
             self, subtask: str, context: ActorContext, advice: str | None
-        ) -> list[Action]:
+        ) -> list[RawAction]:
             seen_lengths.append(len(context.history))
             return [ClickAction(x=10, y=10)]
 
@@ -597,27 +598,116 @@ def test_bounded_history_limits(limit: int, expected_lengths: list[int]) -> None
 
 
 def test_serialize_history_for_model_redacts_text_without_mutating_internal() -> None:
-    from cua.core.action_schema import TypeTextAction
-    from cua.core.loop_types import serialize_history_for_model
+    from cua.core.action_schema import HotkeyAction, PressKeyAction, TypeTextAction
+    from cua.core.loop_types import HistoryRedactionPolicy, serialize_history_for_model
 
-    secret = "SuperSecretPassword123!"
-    action = TypeTextAction(text=secret)
+    secret_text = "SuperSecretPassword123!"
+    secret_key = "enter"
+    secret_hotkey = ["ctrl", "v"]
+    secret_subtask = "login to secret-portal.internal"
+    secret_advice = "retry with token=abc123"
+    secret_error = "failed on /home/alice/secret.txt"
+
+    a1 = TypeTextAction(text=secret_text)
+    a2 = PressKeyAction(key=secret_key)
+    a3 = HotkeyAction(keys=secret_hotkey)
     entry = HistoryEntry(
         step_index=1,
-        subtask="login",
-        actions=(action,),
-        results=(ActionResult(action=action, success=True),),
-        verdict=Verdict.SUCCESS,
-        advice=None,
+        subtask=secret_subtask,
+        actions=(a1, a2, a3),
+        results=(
+            ActionResult(action=a1, success=True),
+            ActionResult(action=a2, success=True),
+            ActionResult(action=a3, success=False, error=secret_error),
+        ),
+        verdict=Verdict.RETRY,
+        advice=secret_advice,
     )
     history = (entry,)
 
-    redacted = serialize_history_for_model(history, redact_text=True)
-    assert redacted[0]["actions"][0]["text"] == "[REDACTED]"
-    assert secret not in str(redacted)
+    # Default policy: privacy-preserving
+    default_out = serialize_history_for_model(history)
+    serialized_str = str(default_out)
+    for sensitive in (
+        secret_text,
+        secret_key,
+        "ctrl",
+        secret_subtask,
+        secret_advice,
+        secret_error,
+    ):
+        assert sensitive not in serialized_str
+
+    assert default_out[0]["step_index"] == 1
+    assert default_out[0]["verdict"] == "retry"
+    assert default_out[0]["subtask"] == "[REDACTED]"
+    assert default_out[0]["advice"] == "[REDACTED]"
+    assert default_out[0]["actions"][0] == {"type": "type_text", "text": "[REDACTED]"}
+    assert default_out[0]["actions"][1] == {"type": "press_key", "key": "[REDACTED]"}
+    assert default_out[0]["actions"][2] == {
+        "type": "hotkey",
+        "keys": ["[REDACTED]", "[REDACTED]"],
+    }
+    assert default_out[0]["results"][2] == {"success": False, "error": "[REDACTED]"}
+
     # Internal history remains intact
     assert isinstance(entry.actions[0], TypeTextAction)
-    assert entry.actions[0].text == secret
+    assert entry.actions[0].text == secret_text
 
-    unredacted = serialize_history_for_model(history, redact_text=False)
-    assert unredacted[0]["actions"][0]["text"] == secret
+    # Explicit allowlist policy + custom text_redactor
+    allow_all = HistoryRedactionPolicy(
+        include_subtask=True,
+        include_advice=True,
+        include_errors=True,
+        include_key_names=True,
+        include_text=True,
+        text_redactor=lambda s: s.replace("abc123", "***"),
+    )
+    allowed_out = serialize_history_for_model(history, policy=allow_all)
+    assert allowed_out[0]["actions"][0]["text"] == secret_text
+    assert allowed_out[0]["actions"][1]["key"] == secret_key
+    assert allowed_out[0]["advice"] == "retry with token=***"
+
+
+def test_raw_dict_actions_accepted_and_unrelated_basemodel_rejected() -> None:
+    from pydantic import BaseModel
+
+    class DictActor:
+        def act(
+            self, subtask: str, context: ActorContext, advice: str | None
+        ) -> list[RawAction]:
+            return [{"type": "click", "x": 15, "y": 25}]
+
+    adapter_ok = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
+    report_ok = Orchestrator(
+        adapter_ok,
+        ScriptedPlanner(["s1"]),
+        DictActor(),
+        ScreenDiffEvaluator(),
+        sleep=_noop_sleep,
+    ).run("task")
+    assert report_ok.state == LoopState.FINISHED
+    assert adapter_ok.calls == [("click", (15, 25))]
+
+    class UnrelatedModel(BaseModel):
+        type: str = "click"
+        x: int = 10
+        y: int = 20
+
+    class UnrelatedActor:
+        def act(
+            self, subtask: str, context: ActorContext, advice: str | None
+        ) -> list[RawAction]:
+            return [ClickAction(x=10, y=10), UnrelatedModel()]  # type: ignore[list-item]
+
+    adapter_bad = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
+    report_bad = Orchestrator(
+        adapter_bad,
+        ScriptedPlanner(["s1"]),
+        UnrelatedActor(),
+        ScreenDiffEvaluator(),
+        limits=Limits(max_retries_per_subtask=0, settle_delay=0.0),
+        sleep=_noop_sleep,
+    ).run("task")
+    assert report_bad.state == LoopState.FAILED
+    assert adapter_bad.calls == []
