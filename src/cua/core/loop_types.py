@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
+from typing import Any, Protocol
 
 from PIL import Image
 
-from cua.core.action_schema import Action
+from cua.core.action_schema import Action, TypeTextAction
+
+RawAction = Action | dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,40 @@ class ActorContext:
 
     observation: Observation
     history: tuple[HistoryEntry, ...] = ()
+
+
+def serialize_history_for_model(
+    history: tuple[HistoryEntry, ...],
+    *,
+    redact_text: bool = True,
+) -> list[dict[str, Any]]:
+    """Serialize execution history for future model providers with optional redaction.
+
+    Does not mutate the internal ``HistoryEntry`` records. When ``redact_text``
+    is ``True``, raw ``type_text`` payloads are replaced with ``"[REDACTED]"``.
+    """
+    serialized: list[dict[str, Any]] = []
+    for entry in history:
+        actions_out: list[dict[str, Any]] = []
+        for action in entry.actions:
+            data = action.model_dump()
+            if redact_text and isinstance(action, TypeTextAction):
+                data["text"] = "[REDACTED]"
+            actions_out.append(data)
+
+        serialized.append(
+            {
+                "step_index": entry.step_index,
+                "subtask": entry.subtask,
+                "actions": actions_out,
+                "results": [
+                    {"success": r.success, "error": r.error} for r in entry.results
+                ],
+                "verdict": entry.verdict.value,
+                "advice": entry.advice,
+            }
+        )
+    return serialized
 
 
 class Planner(Protocol):

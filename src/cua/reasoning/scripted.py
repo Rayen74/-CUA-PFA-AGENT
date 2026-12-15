@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from cua.core.action_schema import Action
-from cua.core.loop_types import ActorContext, Evaluation, Observation, Verdict
-from cua.execution.executor import ActionResult
+from cua.core.loop_types import ActionResult, ActorContext, Evaluation, Observation, Verdict
 from cua.verification.screen_diff import change_ratio
 
 

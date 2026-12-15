@@ -518,3 +518,106 @@ def test_replay_on_retry_true_replays_without_calling_actor() -> None:
     assert report.state == LoopState.FINISHED
     assert act_calls == 1
     assert adapter.calls == [("click", (10, 10)), ("click", (10, 10))]
+
+
+@pytest.mark.parametrize(
+    "bad_item",
+    [
+        "click(10, 10)",
+        42,
+        None,
+        object(),
+    ],
+)
+def test_non_action_objects_rejected_before_execution(bad_item: object) -> None:
+    class BadObjectActor:
+        def act(
+            self, subtask: str, context: ActorContext, advice: str | None
+        ) -> list[Action]:
+            return [ClickAction(x=10, y=10), bad_item]  # type: ignore[list-item]
+
+    adapter = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1"]),
+        BadObjectActor(),
+        ScreenDiffEvaluator(),
+        limits=Limits(max_retries_per_subtask=0, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FAILED
+    assert adapter.calls == []
+
+
+def test_negative_max_history_entries_raises() -> None:
+    with pytest.raises(ValueError, match="max_history_entries"):
+        Limits(max_history_entries=-1)
+
+
+@pytest.mark.parametrize(
+    ("limit", "expected_lengths"),
+    [
+        (0, [0, 0, 0]),
+        (1, [0, 1, 1]),
+        (10, [0, 1, 2]),
+    ],
+)
+def test_bounded_history_limits(limit: int, expected_lengths: list[int]) -> None:
+    seen_lengths: list[int] = []
+
+    class HistoryLengthActor:
+        def act(
+            self, subtask: str, context: ActorContext, advice: str | None
+        ) -> list[Action]:
+            seen_lengths.append(len(context.history))
+            return [ClickAction(x=10, y=10)]
+
+    adapter = FakeAdapter(
+        [
+            _img((0, 0, 0)),
+            _img((10, 10, 10)),
+            _img((10, 10, 10)),
+            _img((20, 20, 20)),
+            _img((20, 20, 20)),
+            _img((30, 30, 30)),
+        ]
+    )
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1", "s2", "s3"]),
+        HistoryLengthActor(),
+        ScreenDiffEvaluator(),
+        limits=Limits(max_history_entries=limit, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FINISHED
+    assert seen_lengths == expected_lengths
+
+
+def test_serialize_history_for_model_redacts_text_without_mutating_internal() -> None:
+    from cua.core.action_schema import TypeTextAction
+    from cua.core.loop_types import serialize_history_for_model
+
+    secret = "SuperSecretPassword123!"
+    action = TypeTextAction(text=secret)
+    entry = HistoryEntry(
+        step_index=1,
+        subtask="login",
+        actions=(action,),
+        results=(ActionResult(action=action, success=True),),
+        verdict=Verdict.SUCCESS,
+        advice=None,
+    )
+    history = (entry,)
+
+    redacted = serialize_history_for_model(history, redact_text=True)
+    assert redacted[0]["actions"][0]["text"] == "[REDACTED]"
+    assert secret not in str(redacted)
+    # Internal history remains intact
+    assert isinstance(entry.actions[0], TypeTextAction)
+    assert entry.actions[0].text == secret
+
+    unredacted = serialize_history_for_model(history, redact_text=False)
+    assert unredacted[0]["actions"][0]["text"] == secret

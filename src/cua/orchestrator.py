@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from cua.core.action_schema import Action, parse_action
 from cua.core.loop_types import (
@@ -55,6 +55,10 @@ class Limits:
     max_history_entries: int = 10
     replay_on_retry: bool = False
 
+    def __post_init__(self) -> None:
+        if self.max_history_entries < 0:
+            raise ValueError("max_history_entries must be >= 0.")
+
 
 @dataclass(frozen=True)
 class StepRecord:
@@ -77,6 +81,15 @@ class RunReport:
     total_steps: int
     steps: list[StepRecord]
     transitions: tuple[LoopState, ...] = ()
+
+
+def _validate_action_item(item: object) -> Action:
+    """Validate a single raw action item (``Action`` or ``dict``)."""
+    if isinstance(item, dict):
+        return parse_action(item)
+    if isinstance(item, BaseModel):
+        return parse_action(item.model_dump())
+    raise TypeError(f"Expected Action or dict, got {type(item).__name__}.")
 
 
 class Orchestrator:
@@ -152,7 +165,10 @@ class Orchestrator:
                     advice = None
                     validation_error: str | None = None
                 else:
-                    bounded_history = tuple(history[-self._limits.max_history_entries :])
+                    if self._limits.max_history_entries == 0:
+                        bounded_history: tuple[HistoryEntry, ...] = ()
+                    else:
+                        bounded_history = tuple(history[-self._limits.max_history_entries :])
                     context = ActorContext(observation=before_obs, history=bounded_history)
                     raw_actions = self._actor.act(subtask, context, advice)
                     advice = None  # consumed by actor
@@ -163,10 +179,7 @@ class Orchestrator:
                         validation_error = "Actor returned an empty action list."
                     else:
                         try:
-                            actions = [
-                                parse_action(a) if isinstance(a, dict) else a
-                                for a in raw_actions
-                            ]
+                            actions = [_validate_action_item(a) for a in raw_actions]
                         except (ValidationError, ValueError, TypeError) as exc:
                             validation_error = f"Invalid action payload: {exc}"
 
