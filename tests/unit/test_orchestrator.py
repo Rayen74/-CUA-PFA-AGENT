@@ -1,0 +1,272 @@
+"""Unit tests for cua.orchestrator and cua.reasoning.scripted."""
+
+from __future__ import annotations
+
+import pytest
+from PIL import Image
+
+from cua.core.action_schema import Action, ClickAction
+from cua.core.loop_types import Evaluation, Observation, Verdict
+from cua.execution.executor import ActionResult
+from cua.orchestrator import Limits, LoopState, Orchestrator
+from cua.platforms.base import (
+    DesktopAdapter,
+    DesktopAdapterError,
+    EmergencyStopError,
+    ScreenSize,
+    ScrollDirection,
+)
+from cua.reasoning.scripted import (
+    ScreenDiffEvaluator,
+    ScriptedActor,
+    ScriptedPlanner,
+)
+
+
+def _img(color: tuple[int, int, int]) -> Image.Image:
+    return Image.new("RGB", (20, 20), color=color)
+
+
+def _noop_sleep(_seconds: float) -> None:
+    return None
+
+
+class FakeAdapter(DesktopAdapter):
+    """In-memory DesktopAdapter returning scripted screenshots and recording calls."""
+
+    def __init__(
+        self,
+        screenshots: list[Image.Image],
+        error_on_click: BaseException | None = None,
+    ) -> None:
+        self._screenshots = list(screenshots)
+        self._error_on_click = error_on_click
+        self.calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def capture_screen(self) -> Image.Image:
+        if len(self._screenshots) > 1:
+            return self._screenshots.pop(0)
+        return self._screenshots[0]
+
+    def get_screen_size(self) -> ScreenSize:
+        return (1920, 1080)
+
+    def click(self, x: int, y: int) -> None:
+        self.calls.append(("click", (x, y)))
+        if self._error_on_click is not None:
+            raise self._error_on_click
+
+    def double_click(self, x: int, y: int) -> None:
+        self.calls.append(("double_click", (x, y)))
+
+    def right_click(self, x: int, y: int) -> None:
+        self.calls.append(("right_click", (x, y)))
+
+    def drag_and_drop(self, x1: int, y1: int, x2: int, y2: int) -> None:
+        self.calls.append(("drag_and_drop", (x1, y1, x2, y2)))
+
+    def move_mouse(self, x: int, y: int) -> None:
+        self.calls.append(("move_mouse", (x, y)))
+
+    def type_text(self, text: str) -> None:
+        self.calls.append(("type_text", (text,)))
+
+    def press_key(self, key: str) -> None:
+        self.calls.append(("press_key", (key,)))
+
+    def hotkey(self, *keys: str) -> None:
+        self.calls.append(("hotkey", keys))
+
+    def scroll(self, x: int, y: int, direction: ScrollDirection, amount: int) -> None:
+        self.calls.append(("scroll", (x, y, direction, amount)))
+
+
+def test_nominal_two_subtasks_finished() -> None:
+    adapter = FakeAdapter(
+        [_img((0, 0, 0)), _img((10, 10, 10)), _img((10, 10, 10)), _img((20, 20, 20))]
+    )
+    planner = ScriptedPlanner(["step1", "step2"])
+    actor = ScriptedActor(
+        {
+            "step1": [ClickAction(x=10, y=10)],
+            "step2": [ClickAction(x=20, y=20)],
+        }
+    )
+    orch = Orchestrator(
+        adapter, planner, actor, ScreenDiffEvaluator(), sleep=_noop_sleep
+    )
+    report = orch.run("do task")
+    assert report.state == LoopState.FINISHED
+    assert report.failure_reason is None
+    assert report.total_steps == 2
+    assert len(report.steps) == 2
+    assert all(s.verdict == Verdict.SUCCESS for s in report.steps)
+
+
+def test_unchanged_screen_retries_then_succeeds_and_clears_advice() -> None:
+    # Step 1: same -> RETRY; Step 2: diff -> SUCCESS; Step 3 (step2): diff -> SUCCESS
+    adapter = FakeAdapter(
+        [
+            _img((0, 0, 0)),
+            _img((0, 0, 0)),
+            _img((0, 0, 0)),
+            _img((50, 50, 50)),
+            _img((50, 50, 50)),
+            _img((100, 100, 100)),
+        ]
+    )
+    received_advices: list[tuple[str, str | None]] = []
+
+    class RecordingActor(ScriptedActor):
+        def act(
+            self,
+            subtask: str,
+            observation: Observation,
+            advice: str | None,
+        ) -> list[Action]:
+            received_advices.append((subtask, advice))
+            return super().act(subtask, observation, advice)
+
+    actor = RecordingActor(
+        {
+            "step1": [ClickAction(x=10, y=10)],
+            "step2": [ClickAction(x=20, y=20)],
+        }
+    )
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["step1", "step2"]),
+        actor,
+        ScreenDiffEvaluator(),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FINISHED
+    assert report.total_steps == 3
+    assert received_advices == [
+        ("step1", None),
+        ("step1", "L'écran n'a pas changé après l'action."),
+        ("step2", None),
+    ]
+    assert actor.last_advice == "L'écran n'a pas changé après l'action."
+
+
+def test_exceeding_max_retries_fails() -> None:
+    adapter = FakeAdapter([_img((0, 0, 0))])  # always identical
+    actor = ScriptedActor({"step1": [ClickAction(x=10, y=10)]})
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["step1"]),
+        actor,
+        ScreenDiffEvaluator(),
+        limits=Limits(max_retries_per_subtask=1, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FAILED
+    assert report.total_steps == 2
+
+
+def test_replan_then_fail_when_max_replans_exceeded() -> None:
+    class ReplanEvaluator:
+        def evaluate(
+            self,
+            subtask: str,
+            before: Observation,
+            after: Observation,
+            results: list[ActionResult],
+        ) -> Evaluation:
+            return Evaluation(verdict=Verdict.REPLAN, advice="try another plan")
+
+    plan_calls: list[str | None] = []
+
+    class RecordingPlanner:
+        def plan(self, task: str, advice: str | None) -> list[str]:
+            plan_calls.append(advice)
+            return ["step1"]
+
+    adapter = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
+    actor = ScriptedActor({"step1": [ClickAction(x=10, y=10)]})
+    orch = Orchestrator(
+        adapter,
+        RecordingPlanner(),
+        actor,
+        ReplanEvaluator(),
+        limits=Limits(max_replans=1, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FAILED
+    assert plan_calls == [None, "try another plan"]
+    assert report.total_steps == 2
+
+
+def test_max_total_steps_reached_fails() -> None:
+    adapter = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10)), _img((20, 20, 20))])
+    actor = ScriptedActor(
+        {"s1": [ClickAction(x=10, y=10)], "s2": [ClickAction(x=20, y=20)]}
+    )
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1", "s2"]),
+        actor,
+        ScreenDiffEvaluator(),
+        limits=Limits(max_total_steps=1, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FAILED
+    assert report.total_steps == 1
+
+
+def test_empty_plan_fails_immediately() -> None:
+    adapter = FakeAdapter([_img((0, 0, 0))])
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner([]),
+        ScriptedActor({}),
+        ScreenDiffEvaluator(),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FAILED
+    assert report.total_steps == 0
+
+
+def test_action_failure_stops_remaining_actions() -> None:
+    adapter = FakeAdapter(
+        [_img((0, 0, 0)), _img((10, 10, 10))],
+        error_on_click=DesktopAdapterError("boom"),
+    )
+    actor = ScriptedActor(
+        {"s1": [ClickAction(x=10, y=10), ClickAction(x=20, y=20)]}
+    )
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1"]),
+        actor,
+        ScreenDiffEvaluator(),
+        limits=Limits(max_retries_per_subtask=0, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FAILED
+    assert len(adapter.calls) == 1
+    assert report.steps[0].results[0].error == "boom"
+
+
+def test_emergency_stop_propagates_out_of_run() -> None:
+    adapter = FakeAdapter(
+        [_img((0, 0, 0))],
+        error_on_click=EmergencyStopError("corner"),
+    )
+    actor = ScriptedActor({"s1": [ClickAction(x=10, y=10)]})
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1"]),
+        actor,
+        ScreenDiffEvaluator(),
+        sleep=_noop_sleep,
+    )
+    with pytest.raises(EmergencyStopError, match="corner"):
+        orch.run("task")
