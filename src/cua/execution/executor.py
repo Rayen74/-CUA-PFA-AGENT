@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from cua.core.action_schema import (
     Action,
     ClickAction,
@@ -16,16 +14,8 @@ from cua.core.action_schema import (
     ScrollAction,
     TypeTextAction,
 )
+from cua.core.loop_types import ActionResult
 from cua.platforms.base import DesktopAdapter, DesktopAdapterError
-
-
-@dataclass(frozen=True)
-class ActionResult:
-    """Outcome of executing a single ``Action``."""
-
-    action: Action
-    success: bool
-    error: str | None = None
 
 
 class Executor:

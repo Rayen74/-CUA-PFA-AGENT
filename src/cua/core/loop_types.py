@@ -9,7 +9,15 @@ from typing import Protocol
 from PIL import Image
 
 from cua.core.action_schema import Action
-from cua.execution.executor import ActionResult
+
+
+@dataclass(frozen=True)
+class ActionResult:
+    """Outcome of executing a single ``Action``."""
+
+    action: Action
+    success: bool
+    error: str | None = None
 
 
 class Verdict(str, Enum):
