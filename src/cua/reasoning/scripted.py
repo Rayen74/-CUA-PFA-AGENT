@@ -35,7 +35,9 @@ class ScriptedActor:
         """Return the actions for ``subtask`` and record non-None ``advice``."""
         if advice is not None:
             self.last_advice = advice
-        return list(self._actions_by_subtask.get(subtask, []))
+        if subtask not in self._actions_by_subtask:
+            raise ValueError(f"Unknown subtask for ScriptedActor: {subtask!r}")
+        return list(self._actions_by_subtask[subtask])
 
 
 class ScreenDiffEvaluator:

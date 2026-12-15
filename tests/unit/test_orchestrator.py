@@ -301,3 +301,67 @@ def test_change_ratio_computed_once_per_step(monkeypatch: pytest.MonkeyPatch) ->
     assert report.state == LoopState.FINISHED
     assert report.total_steps == 2
     assert call_count == 2
+
+
+def test_empty_action_list_is_not_success() -> None:
+    class EmptyActor:
+        def act(
+            self, subtask: str, observation: Observation, advice: str | None
+        ) -> list[Action]:
+            return []
+
+    adapter = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1"]),
+        EmptyActor(),
+        ScreenDiffEvaluator(),
+        limits=Limits(max_retries_per_subtask=1, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FAILED
+    assert report.total_steps == 2
+    assert all(s.verdict == Verdict.RETRY for s in report.steps)
+    assert adapter.calls == []
+
+
+def test_scripted_actor_unknown_subtask_raises() -> None:
+    actor = ScriptedActor({"known": [ClickAction(x=10, y=10)]})
+    obs = Observation(screenshot=_img((0, 0, 0)), step_index=1)
+    with pytest.raises(ValueError, match="Unknown subtask"):
+        actor.act("unknown", obs, None)
+
+
+@pytest.mark.parametrize(
+    "bad_payload",
+    [
+        {"type": "click", "x": 10, "y": 20, "extra": 1},
+        {"type": "click", "x": 10},  # missing y
+        {"type": "unknown_action", "x": 10, "y": 20},
+    ],
+)
+def test_invalid_action_payload_executes_nothing_and_retries_to_fail(
+    bad_payload: dict[str, object],
+) -> None:
+    class MixedActor:
+        def act(
+            self, subtask: str, observation: Observation, advice: str | None
+        ) -> list[Action]:
+            # First action is valid, second is invalid: neither must execute.
+            return [ClickAction(x=10, y=10), bad_payload]  # type: ignore[list-item]
+
+    adapter = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1"]),
+        MixedActor(),
+        ScreenDiffEvaluator(),
+        limits=Limits(max_retries_per_subtask=0, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FAILED
+    assert adapter.calls == []
+    assert report.steps[0].verdict == Verdict.RETRY
+    assert "Invalid action payload" in (report.steps[0].advice or "")

@@ -7,6 +7,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
+from pydantic import ValidationError
+
 from cua.core.action_schema import Action, parse_action
 from cua.core.loop_types import Actor, Evaluator, Observation, Planner, Verdict
 from cua.execution.executor import ActionResult, Executor
@@ -118,9 +120,44 @@ class Orchestrator:
                 raw_actions = self._actor.act(subtask, before_obs, advice)
                 advice = None  # consumed by actor
 
-                actions = [
-                    parse_action(a) if isinstance(a, dict) else a for a in raw_actions
-                ]
+                validation_error: str | None = None
+                actions: list[Action] = []
+                if not raw_actions:
+                    validation_error = "Actor returned an empty action list."
+                else:
+                    try:
+                        actions = [
+                            parse_action(a) if isinstance(a, dict) else a
+                            for a in raw_actions
+                        ]
+                    except (ValidationError, ValueError, TypeError) as exc:
+                        validation_error = f"Invalid action payload: {exc}"
+
+                if validation_error is not None:
+                    steps.append(
+                        StepRecord(
+                            subtask=subtask,
+                            actions=[],
+                            results=[],
+                            verdict=Verdict.RETRY,
+                            advice=validation_error,
+                            change_ratio=0.0,
+                        )
+                    )
+                    retries += 1
+                    if retries > self._limits.max_retries_per_subtask:
+                        return RunReport(
+                            state=LoopState.FAILED,
+                            failure_reason=(
+                                f"Max retries exceeded for subtask {subtask!r}: "
+                                f"{validation_error}"
+                            ),
+                            total_steps=total_steps,
+                            steps=steps,
+                        )
+                    advice = validation_error
+                    continue
+
                 results: list[ActionResult] = []
                 for action in actions:
                     result = self._executor.execute(action)
