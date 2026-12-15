@@ -45,6 +45,26 @@ class Observation:
     change_ratio: float | None = None
 
 
+@dataclass(frozen=True)
+class HistoryEntry:
+    """Immutable record of a previously executed step for actor context."""
+
+    step_index: int
+    subtask: str
+    actions: tuple[Action, ...]
+    results: tuple[ActionResult, ...]
+    verdict: Verdict
+    advice: str | None = None
+
+
+@dataclass(frozen=True)
+class ActorContext:
+    """Structured, immutable context passed to ``Actor.act``."""
+
+    observation: Observation
+    history: tuple[HistoryEntry, ...] = ()
+
+
 class Planner(Protocol):
     """Breaks a high-level task into ordered subtasks."""
 
@@ -53,12 +73,12 @@ class Planner(Protocol):
 
 
 class Actor(Protocol):
-    """Selects concrete GUI actions for a subtask given the current observation."""
+    """Selects concrete GUI actions for a subtask given the current context."""
 
     def act(
         self,
         subtask: str,
-        observation: Observation,
+        context: ActorContext,
         advice: str | None,
     ) -> list[Action]:
         """Return the list of actions to execute for ``subtask``."""

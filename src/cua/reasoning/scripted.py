@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from cua.core.action_schema import Action
-from cua.core.loop_types import Evaluation, Observation, Verdict
+from cua.core.loop_types import ActorContext, Evaluation, Observation, Verdict
 from cua.execution.executor import ActionResult
 from cua.verification.screen_diff import change_ratio
 
@@ -29,7 +29,7 @@ class ScriptedActor:
     def act(
         self,
         subtask: str,
-        observation: Observation,
+        context: ActorContext,
         advice: str | None,
     ) -> list[Action]:
         """Return the actions for ``subtask`` and record non-None ``advice``."""

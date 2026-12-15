@@ -6,8 +6,14 @@ import pytest
 from PIL import Image
 
 from cua.core.action_schema import Action, ClickAction
-from cua.core.loop_types import Evaluation, Observation, Verdict
-from cua.execution.executor import ActionResult
+from cua.core.loop_types import (
+    ActionResult,
+    ActorContext,
+    Evaluation,
+    HistoryEntry,
+    Observation,
+    Verdict,
+)
 from cua.orchestrator import Limits, LoopState, Orchestrator
 from cua.platforms.base import (
     DesktopAdapter,
@@ -121,11 +127,11 @@ def test_unchanged_screen_retries_then_succeeds_and_clears_advice() -> None:
         def act(
             self,
             subtask: str,
-            observation: Observation,
+            context: ActorContext,
             advice: str | None,
         ) -> list[Action]:
             received_advices.append((subtask, advice))
-            return super().act(subtask, observation, advice)
+            return super().act(subtask, context, advice)
 
     actor = RecordingActor(
         {
@@ -306,7 +312,7 @@ def test_change_ratio_computed_once_per_step(monkeypatch: pytest.MonkeyPatch) ->
 def test_empty_action_list_is_not_success() -> None:
     class EmptyActor:
         def act(
-            self, subtask: str, observation: Observation, advice: str | None
+            self, subtask: str, context: ActorContext, advice: str | None
         ) -> list[Action]:
             return []
 
@@ -330,7 +336,7 @@ def test_scripted_actor_unknown_subtask_raises() -> None:
     actor = ScriptedActor({"known": [ClickAction(x=10, y=10)]})
     obs = Observation(screenshot=_img((0, 0, 0)), step_index=1)
     with pytest.raises(ValueError, match="Unknown subtask"):
-        actor.act("unknown", obs, None)
+        actor.act("unknown", ActorContext(observation=obs), None)
 
 
 @pytest.mark.parametrize(
@@ -346,7 +352,7 @@ def test_invalid_action_payload_executes_nothing_and_retries_to_fail(
 ) -> None:
     class MixedActor:
         def act(
-            self, subtask: str, observation: Observation, advice: str | None
+            self, subtask: str, context: ActorContext, advice: str | None
         ) -> list[Action]:
             # First action is valid, second is invalid: neither must execute.
             return [ClickAction(x=10, y=10), bad_payload]  # type: ignore[list-item]
@@ -365,3 +371,150 @@ def test_invalid_action_payload_executes_nothing_and_retries_to_fail(
     assert adapter.calls == []
     assert report.steps[0].verdict == Verdict.RETRY
     assert "Invalid action payload" in (report.steps[0].advice or "")
+
+
+def test_actor_receives_execution_history_across_steps() -> None:
+    contexts: list[ActorContext] = []
+
+    class HistoryInspectingActor:
+        def act(
+            self, subtask: str, context: ActorContext, advice: str | None
+        ) -> list[Action]:
+            contexts.append(context)
+            return [ClickAction(x=10, y=10)]
+
+    adapter = FakeAdapter(
+        [_img((0, 0, 0)), _img((10, 10, 10)), _img((10, 10, 10)), _img((20, 20, 20))]
+    )
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1", "s2"]),
+        HistoryInspectingActor(),
+        ScreenDiffEvaluator(),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FINISHED
+    assert len(contexts) == 2
+    assert contexts[0].history == ()
+    assert len(contexts[1].history) == 1
+    entry = contexts[1].history[0]
+    assert isinstance(entry, HistoryEntry)
+    assert entry.subtask == "s1"
+    assert entry.verdict == Verdict.SUCCESS
+
+
+def test_state_transitions_for_success_failure_and_replan() -> None:
+    # 1. Success
+    adapter_ok = FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))])
+    report_ok = Orchestrator(
+        adapter_ok,
+        ScriptedPlanner(["s1"]),
+        ScriptedActor({"s1": [ClickAction(x=10, y=10)]}),
+        ScreenDiffEvaluator(),
+        sleep=_noop_sleep,
+    ).run("task")
+    assert report_ok.transitions == (
+        LoopState.PLANNING,
+        LoopState.ACTING,
+        LoopState.EVALUATING,
+        LoopState.FINISHED,
+    )
+
+    # 2. Failure (empty plan)
+    report_fail = Orchestrator(
+        FakeAdapter([_img((0, 0, 0))]),
+        ScriptedPlanner([]),
+        ScriptedActor({}),
+        ScreenDiffEvaluator(),
+        sleep=_noop_sleep,
+    ).run("task")
+    assert report_fail.transitions == (LoopState.PLANNING, LoopState.FAILED)
+
+    # 3. Replan then fail
+    class ReplanEval:
+        def evaluate(
+            self,
+            subtask: str,
+            before: Observation,
+            after: Observation,
+            results: list[ActionResult],
+        ) -> Evaluation:
+            return Evaluation(verdict=Verdict.REPLAN, advice="replan")
+
+    report_replan = Orchestrator(
+        FakeAdapter([_img((0, 0, 0)), _img((10, 10, 10))]),
+        ScriptedPlanner(["s1"]),
+        ScriptedActor({"s1": [ClickAction(x=10, y=10)]}),
+        ReplanEval(),
+        limits=Limits(max_replans=1, settle_delay=0.0),
+        sleep=_noop_sleep,
+    ).run("task")
+    assert report_replan.transitions == (
+        LoopState.PLANNING,
+        LoopState.ACTING,
+        LoopState.EVALUATING,
+        LoopState.PLANNING,
+        LoopState.ACTING,
+        LoopState.EVALUATING,
+        LoopState.FAILED,
+    )
+
+
+def test_replay_on_retry_false_does_not_blindly_replay() -> None:
+    act_calls = 0
+
+    class AdaptiveActor:
+        def act(
+            self, subtask: str, context: ActorContext, advice: str | None
+        ) -> list[Action]:
+            nonlocal act_calls
+            act_calls += 1
+            if not context.history:
+                return [ClickAction(x=10, y=10)]
+            # On retry with history, choose a different action instead of replaying
+            return [ClickAction(x=99, y=99)]
+
+    adapter = FakeAdapter(
+        [_img((0, 0, 0)), _img((0, 0, 0)), _img((0, 0, 0)), _img((50, 50, 50))]
+    )
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1"]),
+        AdaptiveActor(),
+        ScreenDiffEvaluator(),
+        limits=Limits(replay_on_retry=False, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FINISHED
+    assert act_calls == 2
+    assert adapter.calls == [("click", (10, 10)), ("click", (99, 99))]
+
+
+def test_replay_on_retry_true_replays_without_calling_actor() -> None:
+    act_calls = 0
+
+    class CountingActor:
+        def act(
+            self, subtask: str, context: ActorContext, advice: str | None
+        ) -> list[Action]:
+            nonlocal act_calls
+            act_calls += 1
+            return [ClickAction(x=10, y=10)]
+
+    adapter = FakeAdapter(
+        [_img((0, 0, 0)), _img((0, 0, 0)), _img((0, 0, 0)), _img((50, 50, 50))]
+    )
+    orch = Orchestrator(
+        adapter,
+        ScriptedPlanner(["s1"]),
+        CountingActor(),
+        ScreenDiffEvaluator(),
+        limits=Limits(replay_on_retry=True, settle_delay=0.0),
+        sleep=_noop_sleep,
+    )
+    report = orch.run("task")
+    assert report.state == LoopState.FINISHED
+    assert act_calls == 1
+    assert adapter.calls == [("click", (10, 10)), ("click", (10, 10))]
