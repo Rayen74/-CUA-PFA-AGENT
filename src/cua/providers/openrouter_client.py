@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, NoReturn, Self
 
 import httpx
 
@@ -27,7 +27,7 @@ class OpenRouterRateLimitError(ProviderError):
     """Raised when OpenRouter rate limits are exceeded (HTTP 429)."""
 
 
-def _raise_for_http_status(exc: httpx.HTTPStatusError) -> None:
+def _raise_for_http_status(exc: httpx.HTTPStatusError) -> NoReturn:
     status = exc.response.status_code
     if status in (401, 403):
         raise OpenRouterAuthenticationError(
