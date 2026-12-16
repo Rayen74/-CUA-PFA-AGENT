@@ -1,1 +1,14 @@
-# Global application settings (timeouts, logging level, default platform, execution limits).
+# Global application settings (orchestrator limits and image preprocessing).
+
+orchestrator:
+  max_retries_per_subtask: 2
+  max_replans: 1
+  max_total_steps: 30
+  settle_delay: 0.5
+  max_history_entries: 10
+  replay_on_retry: false
+
+perception:
+  max_width: 1280
+  max_height: 720
+  mime_type: image/png

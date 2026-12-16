@@ -1,1 +1,17 @@
 # Configuration for LLM and VLM models, endpoints, temperature, and token limits.
+# Environment variables (OPENROUTER_API_KEY, OPENROUTER_BASE_URL,
+# OPENROUTER_LLM_MODEL, OPENROUTER_VLM_MODEL) override these settings.
+
+provider: openrouter
+base_url: https://openrouter.ai
+timeout_seconds: 30.0
+
+llm:
+  model: ""
+  temperature: 0.0
+  max_tokens: 1024
+
+vlm:
+  model: ""
+  temperature: 0.0
+  max_tokens: 1024
