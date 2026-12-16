@@ -85,7 +85,12 @@ def test_controller_integrates_observer_history_and_returns_raw_actions() -> Non
         }
     )
     llm = FakeLLMProvider(llm_payload)
-    controller = VisualActionController(llm_provider=llm, observer=_make_observer())
+    controller = VisualActionController(
+        llm_provider=llm,
+        observer=_make_observer(),
+        temperature=0.25,
+        max_tokens=512,
+    )
 
     secret = "TopSecretPassword!"
     prior_action = TypeTextAction(text=secret)
@@ -105,6 +110,8 @@ def test_controller_integrates_observer_history_and_returns_raw_actions() -> Non
 
     assert actions == [{"type": "click", "x": 500, "y": 500}]
     assert len(llm.requests) == 1
+    assert llm.requests[0].temperature == 0.25
+    assert llm.requests[0].max_tokens == 512
     sent_payload = json.loads(llm.requests[0].prompt)
     assert sent_payload["subtask"] == "Click Save"
     assert sent_payload["advice"] == "Try center"

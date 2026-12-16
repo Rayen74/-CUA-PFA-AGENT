@@ -20,9 +20,14 @@ class LLMPlanner:
         self,
         provider: LLMProvider,
         system_prompt: str = _DEFAULT_PLANNER_SYSTEM_PROMPT,
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 1024,
     ) -> None:
         self._provider = provider
         self._system_prompt = system_prompt
+        self._temperature = temperature
+        self._max_tokens = max_tokens
 
     def plan(self, task: str, advice: str | None) -> list[str]:
         """Decompose ``task`` into ordered subtasks, incorporating ``advice`` if given."""
@@ -38,6 +43,8 @@ class LLMPlanner:
             LLMRequest(
                 prompt="\n".join(prompt_parts),
                 system_prompt=self._system_prompt,
+                temperature=self._temperature,
+                max_tokens=self._max_tokens,
             )
         )
 

@@ -16,6 +16,7 @@ def test_load_config_from_yaml_and_env(
 ) -> None:
     models_yaml = tmp_path / "models.yaml"
     models_yaml.write_text(
+        "provider: openrouter\n"
         "base_url: https://yaml.example\ntimeout_seconds: 15.0\n"
         "llm:\n  model: yaml-llm\n  temperature: 0.2\n  max_tokens: 500\n"
         "vlm:\n  model: yaml-vlm\n  temperature: 0.1\n  max_tokens: 600\n",
@@ -34,6 +35,7 @@ def test_load_config_from_yaml_and_env(
     monkeypatch.delenv("OPENROUTER_BASE_URL", raising=False)
 
     cfg = load_config(models_yaml, settings_yaml, load_dotenv_file=False)
+    assert cfg.provider == "openrouter"
     assert cfg.api_key == "test-secret"
     assert cfg.base_url == "https://yaml.example"
     assert cfg.llm_model == "env-llm"
@@ -48,12 +50,41 @@ def test_load_config_missing_api_key_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     models_yaml = tmp_path / "models.yaml"
-    models_yaml.write_text("base_url: https://openrouter.ai\n", encoding="utf-8")
+    models_yaml.write_text(
+        "provider: openrouter\nbase_url: https://openrouter.ai\n", encoding="utf-8"
+    )
     settings_yaml = tmp_path / "settings.yaml"
     settings_yaml.write_text("orchestrator: {}\n", encoding="utf-8")
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with pytest.raises(ConfigurationError, match="OPENROUTER_API_KEY"):
+        load_config(models_yaml, settings_yaml, load_dotenv_file=False)
+
+
+@pytest.mark.parametrize(
+    ("provider_line", "expected_msg"),
+    [
+        ("", "provider"),
+        ("provider: local_ollama\n", "Unsupported provider"),
+    ],
+)
+def test_load_config_missing_or_unsupported_provider_raises(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    provider_line: str,
+    expected_msg: str,
+) -> None:
+    models_yaml = tmp_path / "models.yaml"
+    models_yaml.write_text(
+        f"{provider_line}base_url: https://openrouter.ai\n"
+        "llm:\n  model: m-llm\nvlm:\n  model: m-vlm\n",
+        encoding="utf-8",
+    )
+    settings_yaml = tmp_path / "settings.yaml"
+    settings_yaml.write_text("orchestrator: {}\n", encoding="utf-8")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+
+    with pytest.raises(ConfigurationError, match=expected_msg):
         load_config(models_yaml, settings_yaml, load_dotenv_file=False)
 
 

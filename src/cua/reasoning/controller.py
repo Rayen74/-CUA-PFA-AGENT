@@ -65,11 +65,15 @@ class VisualActionController:
         *,
         history_policy: HistoryRedactionPolicy | None = None,
         system_prompt: str = _DEFAULT_CONTROLLER_SYSTEM_PROMPT,
+        temperature: float = 0.0,
+        max_tokens: int = 1024,
     ) -> None:
         self._llm = llm_provider
         self._observer = observer
         self._history_policy = history_policy
         self._system_prompt = system_prompt
+        self._temperature = temperature
+        self._max_tokens = max_tokens
 
     def act(
         self,
@@ -93,6 +97,8 @@ class VisualActionController:
             LLMRequest(
                 prompt=json.dumps(payload),
                 system_prompt=self._system_prompt,
+                temperature=self._temperature,
+                max_tokens=self._max_tokens,
             )
         )
 

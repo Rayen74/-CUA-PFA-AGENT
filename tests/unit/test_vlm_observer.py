@@ -46,7 +46,13 @@ def test_vlm_observer_parses_and_maps_coordinates_to_original_screen() -> None:
     )
     provider = FakeVLMProvider(payload)
     processor = ImageProcessor(max_width=960, max_height=540)
-    observer = VLMObserver(provider=provider, image_processor=processor, prompt="inspect")
+    observer = VLMObserver(
+        provider=provider,
+        image_processor=processor,
+        prompt="inspect",
+        temperature=0.15,
+        max_tokens=400,
+    )
 
     # Original 1920x1080 -> processed 960x540, but coordinates must map to 1920x1080
     screenshot = Image.new("RGB", (1920, 1080), color=(255, 255, 255))
@@ -54,6 +60,8 @@ def test_vlm_observer_parses_and_maps_coordinates_to_original_screen() -> None:
 
     assert len(provider.requests) == 1
     assert provider.requests[0].prompt == "inspect"
+    assert provider.requests[0].temperature == 0.15
+    assert provider.requests[0].max_tokens == 400
     assert provider.requests[0].images[0].image.size == (960, 540)
 
     assert isinstance(obs, VisualObservation)

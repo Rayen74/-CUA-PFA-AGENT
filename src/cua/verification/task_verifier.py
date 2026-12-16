@@ -24,10 +24,15 @@ class VisualTaskEvaluator:
         provider: VLMProvider,
         image_processor: ImageProcessor | None = None,
         system_prompt: str = _DEFAULT_VERIFIER_PROMPT,
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 1024,
     ) -> None:
         self._provider = provider
         self._image_processor = image_processor or ImageProcessor()
         self._system_prompt = system_prompt
+        self._temperature = temperature
+        self._max_tokens = max_tokens
 
     def evaluate(
         self,
@@ -59,6 +64,8 @@ class VisualTaskEvaluator:
                 prompt=prompt,
                 images=(before_proc.image_input, after_proc.image_input),
                 system_prompt=self._system_prompt,
+                temperature=self._temperature,
+                max_tokens=self._max_tokens,
             )
         )
 

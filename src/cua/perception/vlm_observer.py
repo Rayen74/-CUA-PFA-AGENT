@@ -130,10 +130,15 @@ class VLMObserver:
         provider: VLMProvider,
         image_processor: ImageProcessor | None = None,
         prompt: str = _DEFAULT_OBSERVER_PROMPT,
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 1024,
     ) -> None:
         self._provider = provider
         self._image_processor = image_processor or ImageProcessor()
         self._prompt = prompt
+        self._temperature = temperature
+        self._max_tokens = max_tokens
 
     def observe(self, screenshot: Image.Image) -> VisualObservation:
         """Process ``screenshot``, query the VLM, and return a ``VisualObservation``."""
@@ -141,6 +146,8 @@ class VLMObserver:
         request = VLMRequest(
             prompt=self._prompt,
             images=(processed.image_input,),
+            temperature=self._temperature,
+            max_tokens=self._max_tokens,
         )
         response = self._provider.generate(request)
 

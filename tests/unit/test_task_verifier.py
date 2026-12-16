@@ -55,7 +55,7 @@ def test_evaluator_parses_valid_verdicts(
     raw_verdict: str, expected_verdict: Verdict, advice: str | None
 ) -> None:
     vlm = FakeVLMProvider(json.dumps({"verdict": raw_verdict, "advice": advice}))
-    evaluator = VisualTaskEvaluator(provider=vlm)
+    evaluator = VisualTaskEvaluator(provider=vlm, temperature=0.2, max_tokens=333)
     action = ClickAction(x=10, y=10)
     evaluation = evaluator.evaluate(
         "Open folder",
@@ -66,6 +66,8 @@ def test_evaluator_parses_valid_verdicts(
     assert evaluation == Evaluation(verdict=expected_verdict, advice=advice)
     assert len(vlm.requests) == 1
     assert len(vlm.requests[0].images) == 2
+    assert vlm.requests[0].temperature == 0.2
+    assert vlm.requests[0].max_tokens == 333
 
 
 @pytest.mark.parametrize(

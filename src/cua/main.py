@@ -44,6 +44,7 @@ class AppConfig:
     max_image_width: int
     max_image_height: int
     image_mime_type: str
+    provider: str = "openrouter"
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -67,6 +68,14 @@ def load_config(
 
     models_cfg = _load_yaml(models_path)
     settings_cfg = _load_yaml(settings_path)
+
+    provider = str(models_cfg.get("provider", "")).strip().lower()
+    if not provider:
+        raise ConfigurationError("Model 'provider' is required in models.yaml.")
+    if provider != "openrouter":
+        raise ConfigurationError(
+            f"Unsupported provider {provider!r}; only 'openrouter' is currently supported."
+        )
 
     api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not api_key:
@@ -121,12 +130,17 @@ def load_config(
         max_image_width=int(perc_cfg.get("max_width", 1280)),
         max_image_height=int(perc_cfg.get("max_height", 720)),
         image_mime_type=str(perc_cfg.get("mime_type", "image/png")),
+        provider=provider,
     )
 
 
 def run_task(task: str, config: AppConfig | None = None) -> RunReport:
     """Compose all CUA components, run ``task``, and close the HTTP client cleanly."""
     cfg = config if config is not None else load_config()
+    if cfg.provider != "openrouter":
+        raise ConfigurationError(
+            f"Unsupported provider {cfg.provider!r}; only 'openrouter' is currently supported."
+        )
     client = OpenRouterClient(
         api_key=cfg.api_key,
         base_url=cfg.base_url,
@@ -140,11 +154,28 @@ def run_task(task: str, config: AppConfig | None = None) -> RunReport:
             max_height=cfg.max_image_height,
             mime_type=cfg.image_mime_type,
         )
-        observer = VLMObserver(provider=vlm_provider, image_processor=image_processor)
-        planner = LLMPlanner(provider=llm_provider)
-        controller = VisualActionController(llm_provider=llm_provider, observer=observer)
+        observer = VLMObserver(
+            provider=vlm_provider,
+            image_processor=image_processor,
+            temperature=cfg.vlm_temperature,
+            max_tokens=cfg.vlm_max_tokens,
+        )
+        planner = LLMPlanner(
+            provider=llm_provider,
+            temperature=cfg.llm_temperature,
+            max_tokens=cfg.llm_max_tokens,
+        )
+        controller = VisualActionController(
+            llm_provider=llm_provider,
+            observer=observer,
+            temperature=cfg.llm_temperature,
+            max_tokens=cfg.llm_max_tokens,
+        )
         evaluator = VisualTaskEvaluator(
-            provider=vlm_provider, image_processor=image_processor
+            provider=vlm_provider,
+            image_processor=image_processor,
+            temperature=cfg.vlm_temperature,
+            max_tokens=cfg.vlm_max_tokens,
         )
         adapter = get_desktop_adapter()
 

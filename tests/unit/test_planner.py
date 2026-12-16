@@ -37,7 +37,7 @@ class FakeLLMProvider:
 def test_planner_builds_request_and_parses_subtasks() -> None:
     payload = json.dumps({"subtasks": ["Open app", "Click button"]})
     llm = FakeLLMProvider(payload)
-    planner = LLMPlanner(provider=llm)
+    planner = LLMPlanner(provider=llm, temperature=0.35, max_tokens=777)
 
     subtasks = planner.plan("Complete form", advice="Previous button was disabled")
 
@@ -47,6 +47,8 @@ def test_planner_builds_request_and_parses_subtasks() -> None:
     assert "Complete form" in req.prompt
     assert "Previous button was disabled" in req.prompt
     assert req.system_prompt is not None
+    assert req.temperature == 0.35
+    assert req.max_tokens == 777
 
 
 @pytest.mark.parametrize(
