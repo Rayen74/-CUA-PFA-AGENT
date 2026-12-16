@@ -8,10 +8,38 @@ from typing import Any, Self
 import httpx
 
 from cua.providers.base import (
+    ProviderError,
     ProviderInvalidResponseError,
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
+
+
+class OpenRouterAuthenticationError(ProviderError):
+    """Raised on OpenRouter authentication/authorization failures (HTTP 401/403)."""
+
+
+class OpenRouterInvalidRequestError(ProviderError):
+    """Raised on invalid OpenRouter requests (HTTP 400/404/422)."""
+
+
+class OpenRouterRateLimitError(ProviderError):
+    """Raised when OpenRouter rate limits are exceeded (HTTP 429)."""
+
+
+def _raise_for_http_status(exc: httpx.HTTPStatusError) -> None:
+    status = exc.response.status_code
+    if status in (401, 403):
+        raise OpenRouterAuthenticationError(
+            f"OpenRouter authentication failed (HTTP {status})."
+        ) from exc
+    if status in (400, 404, 422):
+        raise OpenRouterInvalidRequestError(
+            f"OpenRouter invalid request (HTTP {status})."
+        ) from exc
+    if status == 429:
+        raise OpenRouterRateLimitError("OpenRouter rate limit exceeded (HTTP 429).") from exc
+    raise ProviderUnavailableError(f"OpenRouter HTTP error {status}.") from exc
 
 
 class OpenRouterClient:
@@ -57,9 +85,7 @@ class OpenRouterClient:
         except httpx.TimeoutException as exc:
             raise ProviderTimeoutError(f"OpenRouter request timed out: {exc}") from exc
         except httpx.HTTPStatusError as exc:
-            raise ProviderUnavailableError(
-                f"OpenRouter HTTP error {exc.response.status_code}: {exc.response.text}"
-            ) from exc
+            _raise_for_http_status(exc)
         except httpx.RequestError as exc:
             raise ProviderUnavailableError(f"OpenRouter network error: {exc}") from exc
 

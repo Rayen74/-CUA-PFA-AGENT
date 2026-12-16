@@ -8,11 +8,17 @@ import httpx
 import pytest
 
 from cua.providers.base import (
+    ProviderError,
     ProviderInvalidResponseError,
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
-from cua.providers.openrouter_client import OpenRouterClient
+from cua.providers.openrouter_client import (
+    OpenRouterAuthenticationError,
+    OpenRouterClient,
+    OpenRouterInvalidRequestError,
+    OpenRouterRateLimitError,
+)
 
 
 def test_create_chat_completion_success() -> None:
@@ -73,13 +79,32 @@ def test_network_error_raises_provider_unavailable_error() -> None:
     client.close()
 
 
-def test_http_error_raises_provider_unavailable_error() -> None:
+@pytest.mark.parametrize(
+    ("status_code", "expected_exc"),
+    [
+        (401, OpenRouterAuthenticationError),
+        (403, OpenRouterAuthenticationError),
+        (400, OpenRouterInvalidRequestError),
+        (404, OpenRouterInvalidRequestError),
+        (422, OpenRouterInvalidRequestError),
+        (429, OpenRouterRateLimitError),
+        (500, ProviderUnavailableError),
+        (503, ProviderUnavailableError),
+    ],
+)
+def test_http_error_classification_and_no_raw_body_leak(
+    status_code: int, expected_exc: type[ProviderError]
+) -> None:
+    secret_body = "SENSITIVE_RAW_BODY_TOKEN"
+
     def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(503, text="Service Unavailable")
+        return httpx.Response(status_code, text=secret_body)
 
     client = OpenRouterClient(api_key="k", transport=httpx.MockTransport(handler))
-    with pytest.raises(ProviderUnavailableError, match="503"):
+    with pytest.raises(expected_exc) as exc_info:
         client.create_chat_completion(model="m", messages=[])
+    assert isinstance(exc_info.value, ProviderError)
+    assert secret_body not in str(exc_info.value)
     client.close()
 
 

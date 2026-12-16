@@ -4,44 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from cua.providers.base import (
-    LLMRequest,
-    LLMResponse,
-    ProviderInvalidResponseError,
-)
+from cua.providers.base import LLMRequest, LLMResponse
 from cua.providers.openrouter_client import OpenRouterClient
-
-
-def _extract_text_and_usage(data: dict[str, Any]) -> tuple[str, dict[str, int] | None]:
-    """Extract assistant text and optional token usage from an OpenRouter response."""
-    choices = data.get("choices")
-    if not isinstance(choices, list) or not choices:
-        raise ProviderInvalidResponseError("Response missing non-empty 'choices' list.")
-
-    first = choices[0]
-    if not isinstance(first, dict):
-        raise ProviderInvalidResponseError("First choice must be a JSON object.")
-
-    message = first.get("message")
-    if not isinstance(message, dict):
-        raise ProviderInvalidResponseError("Choice missing 'message' object.")
-
-    content = message.get("content")
-    if not isinstance(content, str):
-        raise ProviderInvalidResponseError("Message 'content' must be a string.")
-
-    raw_usage = data.get("usage")
-    usage: dict[str, int] | None = None
-    if raw_usage is not None:
-        if not isinstance(raw_usage, dict):
-            raise ProviderInvalidResponseError("Response 'usage' must be a JSON object.")
-        usage = {
-            str(k): int(v)
-            for k, v in raw_usage.items()
-            if isinstance(v, (int, float)) and not isinstance(v, bool)
-        }
-
-    return content, usage
+from cua.providers.response_utils import extract_text_and_usage
 
 
 class OpenRouterLLMProvider:
@@ -66,5 +31,5 @@ class OpenRouterLLMProvider:
             temperature=request.temperature,
             max_tokens=request.max_tokens,
         )
-        text, usage = _extract_text_and_usage(data)
+        text, usage = extract_text_and_usage(data)
         return LLMResponse(text=text, usage=usage)

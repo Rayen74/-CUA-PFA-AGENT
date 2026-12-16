@@ -14,8 +14,8 @@ from cua.providers.base import (
     VLMRequest,
     VLMResponse,
 )
-from cua.providers.llm_provider import _extract_text_and_usage
 from cua.providers.openrouter_client import OpenRouterClient
+from cua.providers.response_utils import extract_text_and_usage
 
 _MIME_TO_FORMAT = {
     "image/png": "PNG",
@@ -81,5 +81,5 @@ class OpenRouterVLMProvider:
             temperature=request.temperature,
             max_tokens=request.max_tokens,
         )
-        text, usage = _extract_text_and_usage(data)
+        text, usage = extract_text_and_usage(data)
         return VLMResponse(text=text, usage=usage)
